@@ -1,0 +1,158 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ===== Layer 1: Raw Data (原始碎片层) =====
+// 用户输入的原始文本，不做任何修改
+model Fragment {
+  id          String   @id @default(cuid())
+  content     String   // 用户原始输入
+  source      String   @default("web") // 来源渠道：web / feishu / wechat
+  sourceId    String?  // 来源消息ID（用于飞书/微信消息去重）
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // 处理后的数据（1:1关联）
+  processed   ProcessedFragment?
+
+  // 关联标签
+  tags        FragmentTag[]
+}
+
+// ===== Layer 2: Processed Data (AI处理层) =====
+// LLM 分析后的结构化信息
+model ProcessedFragment {
+  id            String   @id @default(cuid())
+  fragmentId    String   @unique
+  fragment      Fragment @relation(fields: [fragmentId], references: [id], onDelete: Cascade)
+
+  // AI 提取的结构化信息
+  keywords      String   // 关键词，逗号分隔
+  topics        String   // 主题标签，逗号分隔
+  sentiment     String   @default("neutral") // 情感倾向：positive / negative / neutral / confused
+  summary       String   // AI 摘要
+  isConclusion  Boolean  @default(false) // 是否为成型结论
+  conclusionType String? // 结论类型：decision / opinion / insight / plan
+  hiddenPremise String?  // AI 识别的隐含前提
+  followUpQuestions String? // 追问问题，JSON数组格式
+
+  // 语义向量（简单用关键词模拟，后续可升级为真实embedding）
+  semanticVector String? // 关键词embedding的简化表示
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // 关联到知识主题
+  topicRelations TopicFragment[]
+}
+
+// ===== 标签系统 =====
+model Tag {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  category    String   @default("default") // 分类：topic / emotion / person / project
+  createdAt   DateTime @default(now())
+
+  fragments   FragmentTag[]
+  topics      TopicTag[]
+}
+
+model FragmentTag {
+  fragmentId  String
+  tagId       String
+  fragment    Fragment @relation(fields: [fragmentId], references: [id], onDelete: Cascade)
+  tag         Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([fragmentId, tagId])
+}
+
+// ===== Layer 2-3: Knowledge Topics (知识主题层) =====
+// 粗粒度 -> 细粒度的主题聚合
+model KnowledgeTopic {
+  id          String   @id @default(cuid())
+  name        String   // 主题名称
+  description String?  // 主题描述
+  layer       String   @default("coarse") // coarse(粗粒度) / fine(细粒度)
+  parentId    String?  // 父主题ID（用于细粒度主题归属粗粒度主题）
+  parent      KnowledgeTopic?  @relation("TopicHierarchy", fields: [parentId], references: [id])
+  children    KnowledgeTopic[] @relation("TopicHierarchy")
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  fragments   TopicFragment[]
+  tags        TopicTag[]
+}
+
+model TopicFragment {
+  topicId      String
+  fragmentId   String
+  relevance    Float    @default(1.0) // 关联度 0-1
+  topic        KnowledgeTopic       @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  processed    ProcessedFragment    @relation(fields: [fragmentId], references: [id], onDelete: Cascade)
+
+  @@id([topicId, fragmentId])
+}
+
+model TopicTag {
+  topicId      String
+  tagId        String
+  topic        KnowledgeTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  tag          Tag            @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([topicId, tagId])
+}
+
+// ===== 思考链（碎片→追问→结论的完整路径） =====
+model ThoughtChain {
+  id          String   @id @default(cuid())
+  title       String?  // 思考链标题（AI生成或用户命名）
+  conclusion  String?  // 最终结论
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  steps       ThoughtStep[]
+}
+
+model ThoughtStep {
+  id          String   @id @default(cuid())
+  chainId     String
+  chain       ThoughtChain @relation(fields: [chainId], references: [id], onDelete: Cascade)
+  fragmentId  String   // 关联的碎片ID
+  stepType    String   // fragment / question / answer / conclusion
+  stepOrder   Int      // 步骤顺序
+  content     String   // 步骤内容
+
+  @@index([chainId, stepOrder])
+}
+
+// ===== 对话记录（用于前端对话界面） =====
+model Conversation {
+  id          String   @id @default(cuid())
+  title       String   @default("新对话")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  messages    Message[]
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String   // user / assistant / system
+  content        String
+  messageType    String   @default("chat") // chat / fragment_capture / conclusion_probe / association_hint
+  relatedFragmentId String? // 关联的碎片ID
+  createdAt      DateTime @default(now())
+
+  @@index([conversationId])
+}
