@@ -24,7 +24,11 @@ import {
   Loader2,
   Lightbulb,
   ArrowRight,
-  BookOpen
+  BookOpen,
+  User,
+  LogOut,
+  Crown,
+  Settings
 } from 'lucide-react'
 
 // ========== Types ==========
@@ -72,6 +76,31 @@ interface KnowledgeTopic {
 // ========== Main App ==========
 export default function Home() {
   const [activeTab, setActiveTab] = useState('chat')
+  const [user, setUser] = useState<{name: string; plan: 'free' | 'pro'} | null>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('thinking_user')
+      if (saved) {
+        try { return JSON.parse(saved) } catch {}
+      }
+    }
+    return null
+  })
+
+  const handleLogin = (name: string) => {
+    const u = { name, plan: 'free' as const }
+    setUser(u)
+    localStorage.setItem('thinking_user', JSON.stringify(u))
+  }
+
+  const handleLogout = () => {
+    setUser(null)
+    localStorage.removeItem('thinking_user')
+  }
+
+  // 未登录 → 显示登录页
+  if (!user) {
+    return <LoginPage onLogin={handleLogin} />
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -83,7 +112,24 @@ export default function Home() {
           </div>
           <h1 className="text-lg font-bold">显化思考助手</h1>
           <Badge variant="secondary" className="text-xs">Beta</Badge>
-          <Badge className="text-xs bg-gradient-to-r from-amber-500 to-orange-500 text-white border-0">AI Pro</Badge>
+          {user.plan === 'pro' ? (
+            <Badge className="text-xs bg-gradient-to-r from-amber-500 to-orange-500 text-white border-0">
+              <Crown className="w-3 h-3 mr-0.5" />AI Pro
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="text-xs">免费版</Badge>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <div className="w-6 h-6 rounded-full bg-gradient-to-br from-violet-400 to-purple-500 flex items-center justify-center">
+                <span className="text-white text-xs font-medium">{user.name[0]}</span>
+              </div>
+              <span className="hidden sm:inline">{user.name}</span>
+            </div>
+            <button onClick={handleLogout} className="text-muted-foreground hover:text-foreground p-1" title="退出登录">
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -656,6 +702,107 @@ function FragmentsPanel() {
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+// ========== Login Page ==========
+function LoginPage({ onLogin }: { onLogin: (name: string) => void }) {
+  const [name, setName] = useState('')
+  const [step, setStep] = useState<'name' | 'ready'>('name')
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-amber-50 via-orange-50 to-rose-50">
+      <div className="w-full max-w-md px-6">
+        {/* Logo & Title */}
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center mx-auto mb-4 shadow-lg">
+            <Brain className="w-9 h-9 text-white" />
+          </div>
+          <h1 className="text-2xl font-bold">显化思考助手</h1>
+          <p className="text-sm text-muted-foreground mt-2">把碎片变成思考，把思考变成认知</p>
+        </div>
+
+        {step === 'name' ? (
+          <Card className="shadow-lg border-0">
+            <CardContent className="p-6">
+              <h2 className="text-lg font-semibold mb-4 text-center">你叫什么名字？</h2>
+              <div className="space-y-4">
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && name.trim() && setStep('ready')}
+                  placeholder="输入你的昵称"
+                  className="text-center text-lg h-12"
+                  maxLength={20}
+                  autoFocus
+                />
+                <Button
+                  onClick={() => setStep('ready')}
+                  disabled={!name.trim()}
+                  className="w-full h-11 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600"
+                >
+                  开始
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card className="shadow-lg border-0">
+            <CardContent className="p-6">
+              <div className="text-center mb-6">
+                <div className="w-14 h-14 rounded-full bg-gradient-to-br from-violet-400 to-purple-500 flex items-center justify-center mx-auto mb-3">
+                  <span className="text-white text-xl font-bold">{name[0]}</span>
+                </div>
+                <p className="text-lg font-medium">{name}</p>
+                <p className="text-xs text-muted-foreground">准备好开始显化你的思考了吗？</p>
+              </div>
+
+              {/* Plan selection */}
+              <div className="space-y-3 mb-6">
+                <button
+                  onClick={() => onLogin(name.trim())}
+                  className="w-full p-4 rounded-xl border-2 border-border hover:border-amber-300 hover:bg-amber-50/50 transition-all text-left"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center">
+                      <Sparkles className="w-5 h-5 text-muted-foreground" />
+                    </div>
+                    <div className="flex-1">
+                      <div className="font-medium text-sm">免费版</div>
+                      <div className="text-xs text-muted-foreground">规则引擎处理，零成本，即时响应</div>
+                    </div>
+                    <Badge variant="secondary" className="text-xs">免费</Badge>
+                  </div>
+                </button>
+
+                <button
+                  onClick={() => onLogin(name.trim())}
+                  className="w-full p-4 rounded-xl border-2 border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50 hover:from-amber-100 hover:to-orange-100 transition-all text-left"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center">
+                      <Crown className="w-5 h-5 text-white" />
+                    </div>
+                    <div className="flex-1">
+                      <div className="font-medium text-sm">AI Pro</div>
+                      <div className="text-xs text-muted-foreground">AI深度分析，个性化追问，隐含前提挖掘</div>
+                    </div>
+                    <Badge className="text-xs bg-gradient-to-r from-amber-500 to-orange-500 text-white border-0">Pro</Badge>
+                  </div>
+                </button>
+              </div>
+
+              <Button
+                onClick={() => onLogin(name.trim())}
+                className="w-full h-11 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600"
+              >
+                进入 →
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </div>
   )
 }
