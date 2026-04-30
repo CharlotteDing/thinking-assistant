@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { analyzeFragment, findAssociations, generateAssistantResponse } from '@/lib/ai-processor';
+import { analyzeFragmentByRules, generateRuleBasedResponse } from '@/lib/rule-engine';
+
+// 处理模式：rule（免费/规则引擎）或 ai（Pro/AI深度分析）
+const PROCESSING_MODE = process.env.PROCESSING_MODE || 'ai';
 
 // POST /api/chat - 对话接口
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { message, conversationId } = body;
+    const { message, conversationId, mode } = body;
 
     if (!message || typeof message !== 'string' || message.trim().length === 0) {
       return NextResponse.json(
@@ -14,6 +18,9 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    // 决定处理模式：优先用请求参数，其次用环境变量
+    const processingMode = mode || PROCESSING_MODE;
 
     // 1. 获取或创建对话
     let conversation;
@@ -41,7 +48,7 @@ export async function POST(request: NextRequest) {
       }
     });
 
-    // 3. 处理碎片（核心逻辑）
+    // 3. 处理碎片
     const fragment = await db.fragment.create({
       data: {
         content: message.trim(),
@@ -49,55 +56,102 @@ export async function POST(request: NextRequest) {
       }
     });
 
-    const analysis = await analyzeFragment(message.trim());
+    let analysisResult: any;
+    let assistantContent: string;
+    let processed;
 
-    const processed = await db.processedFragment.create({
-      data: {
-        fragmentId: fragment.id,
-        keywords: analysis.keywords.join(','),
-        topics: analysis.topics.join(','),
-        sentiment: analysis.sentiment,
-        summary: analysis.summary,
-        isConclusion: analysis.isConclusion,
-        conclusionType: analysis.conclusionType,
-        hiddenPremise: analysis.hiddenPremise,
-        followUpQuestions: analysis.followUpQuestions ? JSON.stringify(analysis.followUpQuestions) : null
+    if (processingMode === 'rule') {
+      // ===== 免费版：规则引擎处理 =====
+      const ruleResult = analyzeFragmentByRules(message.trim());
+
+      analysisResult = ruleResult;
+
+      processed = await db.processedFragment.create({
+        data: {
+          fragmentId: fragment.id,
+          keywords: ruleResult.keywords.join(','),
+          topics: ruleResult.topics.join(','),
+          sentiment: ruleResult.sentiment,
+          summary: ruleResult.summary,
+          isConclusion: ruleResult.isConclusion,
+          conclusionType: ruleResult.conclusionType,
+          hiddenPremise: ruleResult.hiddenPremise,
+          followUpQuestions: ruleResult.followUpQuestions ? JSON.stringify(ruleResult.followUpQuestions) : null
+        }
+      });
+
+      // 创建标签
+      const allTags = [...ruleResult.keywords, ...ruleResult.topics];
+      for (const tagName of allTags) {
+        const tag = await db.tag.upsert({
+          where: { name: tagName },
+          create: { name: tagName, category: ruleResult.topics.includes(tagName) ? 'topic' : 'default' },
+          update: {}
+        });
+        await db.fragmentTag.upsert({
+          where: { fragmentId_tagId: { fragmentId: fragment.id, tagId: tag.id } },
+          create: { fragmentId: fragment.id, tagId: tag.id },
+          update: {}
+        });
       }
-    });
 
-    // 创建标签
-    const allTags = [...analysis.keywords, ...analysis.topics];
-    for (const tagName of allTags) {
-      const tag = await db.tag.upsert({
-        where: { name: tagName },
-        create: { name: tagName, category: analysis.topics.includes(tagName) ? 'topic' : 'default' },
-        update: {}
+      // 关联匹配
+      const associations = await findAssociations(fragment.id, ruleResult.keywords, ruleResult.topics);
+
+      // 生成规则引擎回复
+      assistantContent = generateRuleBasedResponse(message.trim(), ruleResult, associations);
+
+    } else {
+      // ===== Pro版：AI深度分析 =====
+      const aiResult = await analyzeFragment(message.trim());
+
+      analysisResult = aiResult;
+
+      processed = await db.processedFragment.create({
+        data: {
+          fragmentId: fragment.id,
+          keywords: aiResult.keywords.join(','),
+          topics: aiResult.topics.join(','),
+          sentiment: aiResult.sentiment,
+          summary: aiResult.summary,
+          isConclusion: aiResult.isConclusion,
+          conclusionType: aiResult.conclusionType,
+          hiddenPremise: aiResult.hiddenPremise,
+          followUpQuestions: aiResult.followUpQuestions ? JSON.stringify(aiResult.followUpQuestions) : null
+        }
       });
-      await db.fragmentTag.upsert({
-        where: {
-          fragmentId_tagId: { fragmentId: fragment.id, tagId: tag.id }
-        },
-        create: { fragmentId: fragment.id, tagId: tag.id },
-        update: {}
-      });
+
+      // 创建标签
+      const allTags = [...aiResult.keywords, ...aiResult.topics];
+      for (const tagName of allTags) {
+        const tag = await db.tag.upsert({
+          where: { name: tagName },
+          create: { name: tagName, category: aiResult.topics.includes(tagName) ? 'topic' : 'default' },
+          update: {}
+        });
+        await db.fragmentTag.upsert({
+          where: { fragmentId_tagId: { fragmentId: fragment.id, tagId: tag.id } },
+          create: { fragmentId: fragment.id, tagId: tag.id },
+          update: {}
+        });
+      }
+
+      // 关联匹配
+      const associations = await findAssociations(fragment.id, aiResult.keywords, aiResult.topics);
+
+      // 生成AI回复
+      assistantContent = await generateAssistantResponse(message.trim(), aiResult, associations);
     }
-
-    // 4. 关联匹配
-    const associations = await findAssociations(fragment.id, analysis.keywords, analysis.topics);
-
-    // 5. 生成助手回复
-    const assistantContent = await generateAssistantResponse(message.trim(), analysis, associations);
 
     // 确定消息类型
     let messageType = 'fragment_capture';
-    if (analysis.isConclusion) {
+    if (analysisResult.isConclusion) {
       messageType = 'conclusion_probe';
-    }
-    if (associations.length > 0 && !analysis.isConclusion) {
+    } else if (assistantContent.includes('🔗')) {
       messageType = 'association_hint';
     }
 
-    // 6. 保存助手消息
+    // 保存助手消息
     const assistantMessage = await db.message.create({
       data: {
         conversationId: conversation.id,
@@ -114,9 +168,9 @@ export async function POST(request: NextRequest) {
         conversationId: conversation.id,
         userMessage,
         assistantMessage,
-        analysis,
-        associations,
-        processed
+        analysis: analysisResult,
+        processed,
+        processingMode
       }
     });
   } catch (error: any) {

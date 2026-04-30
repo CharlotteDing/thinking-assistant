@@ -83,6 +83,7 @@ export default function Home() {
           </div>
           <h1 className="text-lg font-bold">显化思考助手</h1>
           <Badge variant="secondary" className="text-xs">Beta</Badge>
+          <Badge className="text-xs bg-gradient-to-r from-amber-500 to-orange-500 text-white border-0">AI Pro</Badge>
         </div>
       </header>
 
@@ -132,6 +133,7 @@ function ChatPanel() {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [conversationId, setConversationId] = useState<string | null>(null)
+  const [useAI, setUseAI] = useState(true) // true=Pro(AI), false=免费(规则引擎)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -160,7 +162,8 @@ function ChatPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: input.trim(),
-          conversationId
+          conversationId,
+          mode: useAI ? 'ai' : 'rule'
         })
       })
 
@@ -214,22 +217,66 @@ function ChatPanel() {
               <p className="text-lg font-medium">扔一段话给我</p>
               <p className="text-sm">碎片、想法、结论……我会帮你显化思考过程</p>
             </div>
-            <div className="flex flex-wrap gap-2 justify-center max-w-md mt-4">
-              {[
-                '今天跟老板聊完感觉方向不太对',
-                '我觉得这个项目应该先做MVP',
-                '最近总是在想离职的事',
-                '读完那本书最大的收获是：行动比计划重要'
-              ].map(hint => (
-                <button
-                  key={hint}
-                  onClick={() => setInput(hint)}
-                  className="text-xs px-3 py-1.5 rounded-full border hover:bg-accent transition-colors"
-                >
-                  {hint}
-                </button>
-              ))}
+            <div className="space-y-3 max-w-lg mt-4">
+              {/* 碎片类 */}
+              <div>
+                <p className="text-xs text-muted-foreground mb-1.5">💭 随手扔个碎片</p>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    '今天跑步的时候突然想通了一件事',
+                    '这首歌让我想起去年夏天的感觉',
+                    '凌晨三点醒来脑子里全是那个画面',
+                  ].map(hint => (
+                    <button
+                      key={hint}
+                      onClick={() => setInput(hint)}
+                      className="text-xs px-3 py-1.5 rounded-full border hover:bg-accent transition-colors"
+                    >
+                      {hint}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {/* 结论类 */}
+              <div>
+                <p className="text-xs text-muted-foreground mb-1.5">💡 说一个结论</p>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    '我觉得这个项目应该先做MVP',
+                    '读完那本书最大的收获是：行动比计划重要',
+                    '我决定了，不再讨好所有人',
+                  ].map(hint => (
+                    <button
+                      key={hint}
+                      onClick={() => setInput(hint)}
+                      className="text-xs px-3 py-1.5 rounded-full border border-amber-300 bg-amber-50 hover:bg-amber-100 transition-colors"
+                    >
+                      {hint}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
+          </div>
+        )}
+
+        {/* Demo hint */}
+        {messages.length === 0 && (
+          <div className="flex justify-center pb-4">
+            <button
+              onClick={async () => {
+                const res = await fetch('/api/demo/seed', { method: 'POST' })
+                const data = await res.json()
+                if (data.success) {
+                  setMessages(data.data.messages)
+                  setConversationId(data.data.conversationId)
+                }
+              }}
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1"
+            >
+              <Sparkles className="w-3 h-3" />
+              加载演示对话，看看效果
+            </button>
           </div>
         )}
 
@@ -276,7 +323,18 @@ function ChatPanel() {
 
       {/* Input */}
       <div className="border-t pt-3 mt-3">
-        <div className="flex gap-2">
+        <div className="flex gap-2 items-center">
+          <button
+            onClick={() => setUseAI(!useAI)}
+            className={`text-xs px-2.5 py-1 rounded-full border transition-colors flex-shrink-0 ${
+              useAI
+                ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white border-transparent'
+                : 'bg-muted text-muted-foreground border-border'
+            }`}
+            title={useAI ? 'AI Pro模式（调用大模型深度分析）' : '免费模式（规则引擎处理，无需API）'}
+          >
+            {useAI ? '🤖 AI Pro' : '📋 免费'}
+          </button>
           <Input
             value={input}
             onChange={(e) => setInput(e.target.value)}
